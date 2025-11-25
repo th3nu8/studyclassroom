@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MyStudyClassroom: Flashcards</title>
+    <!-- Load Tailwind CSS via CDN for modern styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for the 3D flip effect */
+        .flashcard-container {
+            perspective: 1000px; /* Gives the 3D perspective */
+            max-width: 500px;
+            height: 300px;
+        }
+
+        .flashcard {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            transform-style: preserve-3d;
+            transition: transform 0.6s cubic-bezier(0.4, 0.0, 0.2, 1);
+        }
+
+        .flashcard.is-flipped {
+            transform: rotateY(180deg);
+        }
+
+        .card-face {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            backface-visibility: hidden; /* Hides the back side when not flipped */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 1rem;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
+            cursor: pointer;
+            padding: 1.5rem;
+            text-align: center;
+        }
+
+        .card-front {
+            background-color: #fff;
+            border: 4px solid #3b82f6; /* Blue border */
+        }
+
+        .card-back {
+            background-color: #e0f2fe; /* Light blue background for emphasis */
+            transform: rotateY(180deg);
+            border: 4px solid #1d4ed8; /* Darker blue border */
+        }
+
+        /* Styling for the focus state on buttons */
+        button:focus {
+            outline: none;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.5);
+        }
+
+        /* Full screen modal overlay */
+        .manager-modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.8);
+            z-index: 50;
+            display: none; /* Controlled by JS */
+            overflow-y: auto;
+            padding: 2rem 1rem;
+        }
+
+        .manager-modal.active {
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+        }
+    </style>
+    <script>
+        // Use a local variable to hold card data, simulating persistent storage
+        let cards = [
+            { term: "What is an algorithm?", definition: "A finite set of instructions for accomplishing a specific task." },
+            { term: "Binary Search Tree (BST)", definition: "A tree data structure where the left child is less than the parent and the right child is greater than the parent." },
+            { term: "Big O Notation", definition: "A mathematical notation that describes the limiting behavior of a function when the argument tends towards a particular value or infinity. Used for expressing time complexity." },
+            { term: "SQL (Structured Query Language)", definition: "A domain-specific language used in programming and designed for managing data held in a relational database management system." },
+            { term: "HTTP Status Code 404", definition: "Not Found: The requested resource could not be found on the server." }
+        ];
+
+        let currentCardIndex = 0;
+        let isFlipped = false;
+        let editingIndex = -1; // -1 means adding a new card, 0+ is editing an existing index
+
+        document.addEventListener('DOMContentLoaded', () => {
+            // Main Study Elements
+            const flashcard = document.getElementById('flashcard');
+            const cardFrontContent = document.getElementById('card-front-content');
+            const cardBackContent = document.getElementById('card-back-content');
+            const flipButton = document.getElementById('flip-button');
+            const nextButton = document.getElementById('next-button');
+            const prevButton = document.getElementById('prev-button');
+            const cardCounter = document.getElementById('card-counter');
+
+            // Manager Elements
+            const manageButton = document.getElementById('manage-cards-btn');
+            const managerModal = document.getElementById('card-manager');
+            const closeManagerButton = document.getElementById('close-manager-btn');
+            const cardListContainer = document.getElementById('card-list');
+            const cardForm = document.getElementById('card-form');
+            const formTitle = document.getElementById('form-title');
+            const addEditButton = document.getElementById('add-edit-button');
+            const formMessage = document.getElementById('form-message');
+
+
+            // --- Core Study Functions ---
+
+            // Function to ensure the UI matches the current card state
+            function updateCard() {
+                // Handle empty card case
+                if (cards.length === 0 || (cards.length === 1 && cards[0].term === "No Cards Yet")) {
+                    cardFrontContent.textContent = "No Cards Yet";
+                    cardBackContent.textContent = "Click 'Manage Cards' to create your first flashcard.";
+                    cardCounter.textContent = `Card 0 of 0`;
+                    nextButton.disabled = true;
+                    prevButton.disabled = true;
+                    return;
+                }
+                
+                nextButton.disabled = false;
+                prevButton.disabled = false;
+
+                // Ensure index is valid
+                currentCardIndex = currentCardIndex % cards.length;
+                if (currentCardIndex < 0) currentCardIndex = cards.length - 1;
+
+                const card = cards[currentCardIndex];
+                cardFrontContent.textContent = card.term;
+                cardBackContent.textContent = card.definition;
+                cardCounter.textContent = `Card ${currentCardIndex + 1} of ${cards.length}`;
+            }
+
+            // Function to flip the card
+            function flipCard() {
+                isFlipped = !isFlipped;
+                if (isFlipped) {
+                    flashcard.classList.add('is-flipped');
+                    flipButton.textContent = 'Show Term';
+                } else {
+                    flashcard.classList.remove('is-flipped');
+                    flipButton.textContent = 'Show Definition';
+                }
+            }
+
+            // Function to navigate
+            function navigate(direction) {
+                if (cards.length <= 1) return;
+                currentCardIndex = (currentCardIndex + direction + cards.length) % cards.length;
+                resetFlipAndLoad();
+            }
+
+            // Resets the flip state and updates the content
+            function resetFlipAndLoad() {
+                // Ensure card is unflipped before changing content for smooth transition
+                if (isFlipped) {
+                    flashcard.classList.remove('is-flipped');
+                    isFlipped = false;
+                    flipButton.textContent = 'Show Definition';
+                }
+                setTimeout(updateCard, 100); // Small delay to ensure flip transition finishes
+            }
+
+            // --- Card Management Functions ---
+
+            function openManager() {
+                managerModal.classList.add('active');
+                renderCardList();
+            }
+
+            function closeManager() {
+                managerModal.classList.remove('active');
+                // Ensure form is reset when closing
+                resetForm();
+                // Ensure study view reflects any new changes
+                updateCard();
+            }
+
+            function resetForm() {
+                cardForm.reset();
+                editingIndex = -1;
+                formTitle.textContent = 'Add New Flashcard';
+                addEditButton.textContent = 'Add Card';
+                formMessage.classList.add('hidden');
+                formMessage.textContent = '';
+            }
+
+            function renderCardList() {
+                cardListContainer.innerHTML = ''; // Clear existing list
+
+                if (cards.length === 0 || (cards.length === 1 && cards[0].term === "No Cards Yet")) {
+                    cardListContainer.innerHTML = '<p class="text-gray-400 text-center py-8">No cards to display. Add one above!</p>';
+                    return;
+                }
+
+                cards.forEach((card, index) => {
+                    // Skip the 'No Cards Yet' placeholder if it exists and real cards are present
+                    if (card.term === "No Cards Yet" && cards.length > 1) return;
+
+                    const listItem = document.createElement('li');
+                    listItem.className = 'flex flex-col sm:flex-row justify-between items-center p-3 mb-2 bg-white rounded-xl shadow-md border border-gray-200';
+                    listItem.innerHTML = `
+                        <div class="truncate text-gray-700 font-medium w-full sm:w-2/3 mb-2 sm:mb-0">${card.term}</div>
+                        <div class="flex space-x-2 w-full sm:w-auto justify-end">
+                            <button data-index="${index}" class="edit-btn text-sm px-3 py-1 bg-yellow-400 text-gray-800 font-medium rounded-lg hover:bg-yellow-500 transition">Edit</button>
+                            <button data-index="${index}" class="delete-btn text-sm px-3 py-1 bg-red-500 text-white font-medium rounded-lg hover:bg-red-600 transition">Delete</button>
+                        </div>
+                    `;
+                    cardListContainer.appendChild(listItem);
+                });
+
+                // Attach event listeners for the new buttons
+                document.querySelectorAll('.edit-btn').forEach(button => {
+                    button.addEventListener('click', (e) => {
+                        const index = parseInt(e.target.dataset.index);
+                        startEdit(index);
+                    });
+                });
+
+                document.querySelectorAll('.delete-btn').forEach(button => {
+                    button.addEventListener('click', (e) => {
+                        const index = parseInt(e.target.dataset.index);
+                        deleteCard(index);
+                    });
+                });
+            }
+
+            function startEdit(index) {
+                editingIndex = index;
+                const card = cards[index];
+                formTitle.textContent = 'Edit Flashcard';
+                document.getElementById('card-term').value = card.term;
+                document.getElementById('card-definition').value = card.definition;
+                addEditButton.textContent = 'Save Changes';
+                // Scroll to the form area for better mobile experience
+                cardForm.scrollIntoView({ behavior: 'smooth' });
+            }
+
+            function submitCard(e) {
+                e.preventDefault();
+                const term = document.getElementById('card-term').value.trim();
+                const definition = document.getElementById('card-definition').value.trim();
+
+                if (!term || !definition) {
+                    formMessage.textContent = 'Both Term and Definition are required.';
+                    formMessage.classList.remove('hidden');
+                    return;
+                }
+                formMessage.classList.add('hidden');
+
+                if (editingIndex === -1) {
+                    // Add new card
+                    cards.push({ term, definition });
+                } else {
+                    // Update existing card
+                    cards[editingIndex] = { term, definition };
+                }
+
+                // Reset form and UI
+                resetForm();
+
+                // Refresh UI
+                updateCard();
+                renderCardList();
+            }
+
+            function deleteCard(indexToDelete) {
+                // Remove the card
+                cards.splice(indexToDelete, 1);
+
+                // Handle study view index if the current card was deleted
+                if (currentCardIndex > indexToDelete) {
+                    currentCardIndex--;
+                } else if (currentCardIndex === indexToDelete) {
+                    // Stay at the same index, which now points to the next card, or 0 if it was the last card.
+                    currentCardIndex = Math.min(indexToDelete, cards.length - 1);
+                }
+
+                // Handle empty state
+                if (cards.length === 0) {
+                    // Re-add the dummy card if the array is empty
+                    cards.push({ term: "No Cards Yet", definition: "Click 'Manage Cards' to create your first flashcard." });
+                    currentCardIndex = 0;
+                }
+
+                // Refresh UI
+                updateCard();
+                renderCardList();
+            }
+
+            // --- Event Listeners Setup ---
+            
+            // Study Mode Listeners
+            flashcard.addEventListener('click', flipCard);
+            flipButton.addEventListener('click', (e) => { e.stopPropagation(); flipCard(); });
+            nextButton.addEventListener('click', () => navigate(1));
+            prevButton.addEventListener('click', () => navigate(-1));
+
+            // Manager Mode Listeners
+            manageButton.addEventListener('click', openManager);
+            closeManagerButton.addEventListener('click', closeManager);
+            cardForm.addEventListener('submit', submitCard);
+
+            // Initial load
+            updateCard();
+        });
+    </script>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center p-4 sm:p-8 font-sans">
+
+    <!-- Header / Title -->
+    <header class="w-full max-w-2xl mb-8 flex justify-between items-center">
+        <div>
+            <h1 class="text-3xl font-extrabold text-gray-800">MyStudyClassroom</h1>
+            <p class="text-md text-blue-600 mt-1">Computer Science Fundamentals</p>
+        </div>
+        <!-- Manage Cards Button -->
+        <button id="manage-cards-btn"
+            class="px-4 py-2 bg-blue-500 text-white font-semibold rounded-lg shadow-lg hover:bg-blue-600 transition duration-150 transform hover:scale-105 text-sm sm:text-base">
+            Manage Cards
+        </button>
+    </header>
+
+    <!-- Main Study Card Area -->
+    <main class="w-full max-w-xl flex flex-col items-center">
+        
+        <!-- Card Counter -->
+        <div id="card-counter" class="text-lg font-medium text-gray-600 mb-6">
+            Card 1 of 5
+        </div>
+
+        <!-- Flashcard Container -->
+        <div class="flashcard-container w-full h-80">
+            <div id="flashcard" class="flashcard">
+                <!-- Card Front (Term) -->
+                <div class="card-face card-front shadow-lg hover:shadow-xl transition duration-300">
+                    <p id="card-front-content" class="text-2xl font-bold text-gray-900">
+                        What is an algorithm?
+                    </p>
+                </div>
+                
+                <!-- Card Back (Definition) -->
+                <div class="card-face card-back shadow-lg hover:shadow-xl transition duration-300">
+                    <p id="card-back-content" class="text-xl text-gray-700">
+                        A finite set of instructions for accomplishing a specific task.
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="flex space-x-4 mt-8 w-full max-w-md justify-center">
+            
+            <!-- Previous Button -->
+            <button id="prev-button"
+                class="flex-1 px-6 py-3 bg-gray-300 text-gray-800 font-semibold rounded-xl shadow-md hover:bg-gray-400 transition duration-150 transform hover:scale-105"
+                title="Go to Previous Card">
+                Previous
+            </button>
+            
+            <!-- Flip Button -->
+            <button id="flip-button"
+                class="flex-1 px-6 py-3 bg-blue-600 text-white font-semibold rounded-xl shadow-lg hover:bg-blue-700 transition duration-150 transform hover:scale-105"
+                title="Flip to Definition/Term">
+                Show Definition
+            </button>
+            
+            <!-- Next Button -->
+            <button id="next-button"
+                class="flex-1 px-6 py-3 bg-gray-300 text-gray-800 font-semibold rounded-xl shadow-md hover:bg-gray-400 transition duration-150 transform hover:scale-105"
+                title="Go to Next Card">
+                Next
+            </button>
+        </div>
+
+        <!-- Simple Progress Tracker / Footer -->
+        <div class="mt-12 pt-6 border-t border-gray-300 w-full max-w-md text-center">
+            <p class="text-sm text-gray-500">
+                Click the card to flip it, or use the buttons to navigate. Keep studying!
+            </p>
+        </div>
+
+    </main>
+    
+    <!-- Card Manager Modal (Full Screen Overlay) -->
+    <div id="card-manager" class="manager-modal">
+        <div class="bg-white rounded-2xl shadow-2xl p-6 sm:p-8 w-full max-w-2xl transform transition-all duration-300">
+            <div class="flex justify-between items-center border-b pb-4 mb-6">
+                <h2 class="text-3xl font-bold text-gray-800">Manage Flashcards</h2>
+                <button id="close-manager-btn" class="text-gray-500 hover:text-gray-800 transition">
+                    <!-- Close Icon (X) -->
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Add/Edit Card Form -->
+            <div class="bg-blue-50 p-4 rounded-xl border border-blue-200 mb-8">
+                <h3 id="form-title" class="text-xl font-semibold text-blue-800 mb-4">Add New Flashcard</h3>
+                <form id="card-form">
+                    <p id="form-message" class="hidden text-red-500 mb-3 font-medium"></p>
+                    <div class="mb-4">
+                        <label for="card-term" class="block text-sm font-medium text-gray-700 mb-1">Term / Question</label>
+                        <textarea id="card-term" rows="2" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 resize-none"></textarea>
+                    </div>
+                    <div class="mb-4">
+                        <label for="card-definition" class="block text-sm font-medium text-gray-700 mb-1">Definition / Answer</label>
+                        <textarea id="card-definition" rows="3" required class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 resize-none"></textarea>
+                    </div>
+                    <button id="add-edit-button" type="submit"
+                        class="w-full py-2 bg-blue-600 text-white font-bold rounded-lg shadow-md hover:bg-blue-700 transition duration-150">
+                        Add Card
+                    </button>
+                </form>
+            </div>
+            
+            <!-- Card List -->
+            <h3 class="text-xl font-semibold text-gray-800 mb-3">Current Cards (<span id="card-count-display"></span>)</h3>
+            <ul id="card-list" class="space-y-3">
+                <!-- Card list items will be injected here by JavaScript -->
+            </ul>
+        </div>
+    </div>
+
+</body>
+</html>
